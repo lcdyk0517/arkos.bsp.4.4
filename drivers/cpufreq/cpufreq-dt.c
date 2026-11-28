@@ -33,6 +33,7 @@
 #include <soc/rockchip/rockchip_opp_select.h>
 #include <soc/rockchip/rockchip_system_monitor.h>
 #endif
+#include <linux/rockchip/cpu.h>
 
 struct private_data {
 	struct device *cpu_dev;
@@ -51,10 +52,29 @@ static struct freq_attr *cpufreq_dt_attr[] = {
 	NULL,
 };
 
+#ifdef CONFIG_ARCH_ROCKCHIP
+static bool rk_in_resume;
+static bool rk_no_dvfs_after_resume;
+
+static inline bool rk_p2s_board(void)
+{
+	return of_machine_is_compatible("gamekiddy,gkd-pixel2s");
+}
+#endif
+
 static int set_target(struct cpufreq_policy *policy, unsigned int index)
 {
 	struct private_data *priv = policy->driver_data;
 
+#ifdef CONFIG_ARCH_ROCKCHIP
+	/*
+	 * On px30s the first APLL reprogram after a deep-sleep resume can
+	 * glitch the CPU clock (undefined instruction on valid code).  Keep
+	 * the frequency fixed; the working point is applied on resume.
+	 */
+	if (rk_p2s_board() && rk_no_dvfs_after_resume && !rk_in_resume)
+		return 0;
+#endif
 	return dev_pm_opp_set_rate(priv->cpu_dev,
 				   policy->freq_table[index].frequency * 1000);
 }
@@ -466,6 +486,20 @@ static int rockchip_cpufreq_suspend(struct cpufreq_policy *policy)
 
 	return ret;
 }
+
+static int rockchip_cpufreq_resume(struct cpufreq_policy *policy)
+{
+	if (!rk_p2s_board())
+		return 0;
+
+	rk_in_resume = true;
+	if (policy->max)
+		__cpufreq_driver_target(policy, policy->max, CPUFREQ_RELATION_H);
+	rk_in_resume = false;
+	rk_no_dvfs_after_resume = true;
+
+	return 0;
+}
 #endif
 
 static struct cpufreq_driver dt_cpufreq_driver = {
@@ -489,6 +523,12 @@ static struct cpufreq_driver dt_cpufreq_driver = {
 static int dt_cpufreq_probe(struct platform_device *pdev)
 {
 	int ret;
+
+#ifdef CONFIG_ARCH_ROCKCHIP
+	/* px30s only: pin the CPU frequency after a deep-sleep resume */
+	if (rk_p2s_board())
+		dt_cpufreq_driver.resume = rockchip_cpufreq_resume;
+#endif
 
 	/*
 	 * All per-cluster (CPUs sharing clock/voltages) initialization is done

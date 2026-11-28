@@ -15,6 +15,8 @@
 
 #include <linux/devfreq.h>
 
+void rockchip_set_ddrclk_params(void __iomem *params);
+
 #ifdef CONFIG_ARM_ROCKCHIP_DMC_DEVFREQ
 void rockchip_dmcfreq_lock(void);
 void rockchip_dmcfreq_unlock(void);

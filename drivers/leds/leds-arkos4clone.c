@@ -152,7 +152,13 @@
 #include <linux/interrupt.h>
 
 /* 最大独立 LED 数量 */
-#define MAX_LEDS		9
+#define MAX_LEDS		14
+
+/* Pixel2S 电量条 LED 数量（pixel-led-0..4） */
+#define PIXEL_LED_COUNT		5
+
+/* 充电时电量条 LED 依次闪烁的步进间隔（毫秒） */
+#define PIXEL_CHASE_INTERVAL	250
 
 /* 充电状态轮询间隔（毫秒） */
 #define CHARGE_POLL_INTERVAL	2000
@@ -189,7 +195,15 @@ enum {
 	LED_JOY_LEFT,
 	LED_JOY_RIGHT,
 	LED_JOY_LED,
+	LED_PIXEL0,
+	LED_PIXEL1,
+	LED_PIXEL2,
+	LED_PIXEL3,
+	LED_PIXEL4,
 };
+
+#define LED_IS_PIXEL(i) \
+	((i) >= LED_PIXEL0 && (i) < LED_PIXEL0 + PIXEL_LED_COUNT)
 
 /* 独立 LED 结构体 */
 struct arkos4clone_led {
@@ -207,6 +221,9 @@ struct arkos4clone_led {
 /* 前向声明 */
 static int arkos4clone_pulse_led_init(struct arkos4clone_led_priv *priv);
 static void arkos4clone_led_cleanup(struct arkos4clone_led *led);
+static void arkos4clone_pixel_chase_work(struct work_struct *work);
+static void arkos4clone_pixel_chase_stop(struct arkos4clone_led_priv *priv);
+static bool arkos4clone_pixel_auto_mode(struct arkos4clone_led_priv *priv);
 static int arkos4clone_charge_monitor_init(struct arkos4clone_led_priv *priv);
 
 /* LED classdev mode 属性前向声明 */
@@ -264,6 +281,11 @@ static const char *led_names[MAX_LEDS] = {
 	"joy-left",
 	"joy-right",
 	"joy-led",
+	"pixel-led-0",
+	"pixel-led-1",
+	"pixel-led-2",
+	"pixel-led-3",
+	"pixel-led-4",
 };
 
 /**
@@ -297,6 +319,11 @@ struct arkos4clone_led_priv {
 	bool charging;
 	bool full;
 	bool charge_monitoring;
+
+	/* Pixel2S 电量条 LED：充电时依次闪烁 */
+	struct delayed_work pixel_chase_work;
+	int pixel_chase_idx;
+	bool pixel_chase_active;
 
 	/* 电量阈值控制 */
 	int battery_threshold;
@@ -575,8 +602,15 @@ static void arkos4clone_led_set(struct led_classdev *led_cdev,
 	if (!led->gpiod || !priv)
 		return;
 
-	/* 阈值模式或充电/充满时，阻止 led-red 和 led-blue 的用户控制 */
-	if ((led->index == LED_RED || led->index == LED_BLUE)) {
+	/* 阈值模式或充电/充满时，阻止电源灯与电量条 LED 的用户控制 */
+	if (LED_IS_PIXEL(led->index)) {
+		if (priv->charge_monitoring &&
+		    (arkos4clone_pixel_auto_mode(priv) ||
+		     priv->charging || priv->full)) {
+			dev_dbg(priv->dev, "%s control blocked\n", led_cdev->name);
+			return;
+		}
+	} else if (led->index == LED_RED || led->index == LED_BLUE) {
 		if (priv->charge_monitoring && (led->battery_threshold > 0 || priv->charging || priv->full)) {
 			dev_dbg(priv->dev, "%s control blocked\n", led_cdev->name);
 			return;
@@ -917,6 +951,104 @@ static void arkos4clone_led_cleanup(struct arkos4clone_led *led)
 	}
 }
 
+/* ===== Pixel2S 电量条 LED ===== */
+
+static bool arkos4clone_has_pixel_leds(struct arkos4clone_led_priv *priv)
+{
+	int i;
+
+	for (i = LED_PIXEL0; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++)
+		if (priv->leds[i].valid)
+			return true;
+	return false;
+}
+
+/* Auto (battery) mode: any of the four bar LEDs carries a threshold. */
+static bool arkos4clone_pixel_auto_mode(struct arkos4clone_led_priv *priv)
+{
+	int i;
+
+	for (i = LED_PIXEL1; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++)
+		if (priv->leds[i].valid && priv->leds[i].battery_threshold > 0)
+			return true;
+	return false;
+}
+
+static void arkos4clone_pixel_set_all(struct arkos4clone_led_priv *priv,
+				      int level)
+{
+	int i;
+
+	for (i = LED_PIXEL0; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++)
+		if (priv->leds[i].valid)
+			arkos4clone_led_set_raw(&priv->leds[i], level);
+}
+
+static void arkos4clone_pixel_chase_stop(struct arkos4clone_led_priv *priv)
+{
+	if (!priv->pixel_chase_active)
+		return;
+
+	priv->pixel_chase_active = false;
+	cancel_delayed_work_sync(&priv->pixel_chase_work);
+}
+
+static void arkos4clone_pixel_chase_start(struct arkos4clone_led_priv *priv)
+{
+	if (priv->pixel_chase_active)
+		return;
+
+	priv->pixel_chase_active = true;
+	priv->pixel_chase_idx = 0;
+	schedule_delayed_work(&priv->pixel_chase_work, 0);
+}
+
+/* Charging: chase over the four bar LEDs (red LED1 stays off);
+ * full: all four bar LEDs on.
+ */
+static void arkos4clone_pixel_chase_work(struct work_struct *work)
+{
+	struct arkos4clone_led_priv *priv =
+		container_of(to_delayed_work(work),
+			     struct arkos4clone_led_priv, pixel_chase_work);
+	int idx, i;
+
+	if (!priv->pixel_chase_active)
+		return;
+
+	if (priv->full) {
+		if (priv->leds[LED_PIXEL0].valid)
+			arkos4clone_led_set_raw(&priv->leds[LED_PIXEL0], 0);
+		for (i = LED_PIXEL1; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++)
+			if (priv->leds[i].valid)
+				arkos4clone_led_set_raw(&priv->leds[i], 1);
+		return;
+	}
+
+	if (!priv->charging) {
+		priv->pixel_chase_active = false;
+		return;
+	}
+
+	/* Ignore the low-battery red LED while charging */
+	if (priv->leds[LED_PIXEL0].valid)
+		arkos4clone_led_set_raw(&priv->leds[LED_PIXEL0], 0);
+	for (i = LED_PIXEL1; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++)
+		if (priv->leds[i].valid)
+			arkos4clone_led_set_raw(&priv->leds[i], 0);
+
+	idx = LED_PIXEL1 +
+	      (priv->pixel_chase_idx % (PIXEL_LED_COUNT - 1));
+	if (priv->leds[idx].valid)
+		arkos4clone_led_set_raw(&priv->leds[idx], 1);
+	priv->pixel_chase_idx =
+		(priv->pixel_chase_idx + 1) % (PIXEL_LED_COUNT - 1);
+
+	if (priv->pixel_chase_active)
+		schedule_delayed_work(&priv->pixel_chase_work,
+				      msecs_to_jiffies(PIXEL_CHASE_INTERVAL));
+}
+
 /**
  * arkos4clone_update_charge_leds - 根据充电状态更新电源灯
  * @priv: 私有数据结构指针
@@ -952,6 +1084,22 @@ static void arkos4clone_update_charge_leds(struct arkos4clone_led_priv *priv)
 				arkos4clone_led_set_raw(&priv->leds[LED_BLUE],
 						       priv->charging ? 0 : 1);
 		}
+
+		/* 电量条：充电时依次闪烁，充满四颗亮、红灯灭 */
+		if (arkos4clone_has_pixel_leds(priv)) {
+			int i;
+
+			if (priv->full) {
+				arkos4clone_pixel_chase_stop(priv);
+				if (priv->leds[LED_PIXEL0].valid)
+					arkos4clone_led_set_raw(&priv->leds[LED_PIXEL0], 0);
+				for (i = LED_PIXEL1; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++)
+					if (priv->leds[i].valid)
+						arkos4clone_led_set_raw(&priv->leds[i], 1);
+			} else {
+				arkos4clone_pixel_chase_start(priv);
+			}
+		}
 		return;
 	}
 
@@ -972,6 +1120,40 @@ static void arkos4clone_update_charge_leds(struct arkos4clone_led_priv *priv)
 		bool above = (priv->battery_capacity >= priv->leds[LED_BLUE].battery_threshold &&
 			      priv->battery_capacity >= 0);
 		arkos4clone_led_set_raw(&priv->leds[LED_BLUE], above ? 1 : 0);
+	}
+
+	/* 电量条：led1 低电红灯(0-19%) 与其余四颗互斥，led2..5 按 20/40/60/80 递增点亮 */
+	if (arkos4clone_has_pixel_leds(priv)) {
+		int i;
+
+		arkos4clone_pixel_chase_stop(priv);
+
+		if (arkos4clone_pixel_auto_mode(priv)) {
+			bool low = (priv->battery_capacity >= 0 &&
+				    priv->battery_capacity < 20);
+
+			if (priv->leds[LED_PIXEL0].valid)
+				arkos4clone_led_set_raw(&priv->leds[LED_PIXEL0],
+							low ? 1 : 0);
+			for (i = LED_PIXEL1; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++) {
+				struct arkos4clone_led *led = &priv->leds[i];
+
+				if (!led->valid)
+					continue;
+				if (low || priv->battery_capacity < 0)
+					arkos4clone_led_set_raw(led, 0);
+				else
+					arkos4clone_led_set_raw(led,
+						priv->battery_capacity >=
+						led->battery_threshold ? 1 : 0);
+			}
+		} else {
+			/* 手动模式：恢复用户设置 */
+			for (i = LED_PIXEL0; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++)
+				if (priv->leds[i].valid)
+					arkos4clone_led_set_raw(&priv->leds[i],
+						priv->leds[i].cdev.brightness ? 1 : 0);
+		}
 	}
 
 	/* 非充电 + 无阈值：用户控制，不做任何事 */
@@ -1057,7 +1239,8 @@ static void arkos4clone_charge_work(struct work_struct *work)
 	if (priv->charging || priv->full ||
 	    priv->bicolor_battery_threshold > 0 ||
 	    priv->leds[LED_RED].battery_threshold > 0 ||
-	    priv->leds[LED_BLUE].battery_threshold > 0)
+	    priv->leds[LED_BLUE].battery_threshold > 0 ||
+	    arkos4clone_has_pixel_leds(priv))
 		arkos4clone_update_charge_leds(priv);
 
 reschedule:
@@ -1087,6 +1270,10 @@ static int arkos4clone_charge_monitor_init(struct arkos4clone_led_priv *priv)
 
 	/* 如果配置了 led-red 或 led-blue，启用充电监控 */
 	if (priv->leds[LED_RED].valid || priv->leds[LED_BLUE].valid)
+		has_charge_led = true;
+
+	/* Pixel2S 电量条同样需要充电/电量状态 */
+	if (arkos4clone_has_pixel_leds(priv))
 		has_charge_led = true;
 
 	if (!has_charge_led) {
@@ -1261,7 +1448,7 @@ static ssize_t battery_threshold_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	if (val != 0 && (val % 10 != 0 || val < 10 || val > 90))
+	if (val != 0 && (val % 10 != 0 || val < 10 || val > 100))
 		return -EINVAL;
 
 	/* 同时设置所有电源 LED 的阈值 */
@@ -1318,9 +1505,16 @@ static ssize_t gpio_store(struct device *dev,
 	/* 独立 LED 控制 */
 	for (i = 0; i < MAX_LEDS; i++) {
 		if (!strcmp(name, led_names[i]) && priv->leds[i].valid) {
-			/* 阈值模式或充电/充满时，阻止 led-red 和 led-blue 的控制 */
-			if ((i == LED_RED || i == LED_BLUE) &&
-			    priv->charge_monitoring && (priv->leds[i].battery_threshold > 0 || priv->charging || priv->full)) {
+			/* 阈值模式或充电/充满时，阻止电源灯与电量条 LED 的控制 */
+			if (LED_IS_PIXEL(i)) {
+				if (priv->charge_monitoring &&
+				    (arkos4clone_pixel_auto_mode(priv) ||
+				     priv->charging || priv->full)) {
+					dev_dbg(dev, "%s control blocked\n", name);
+					return -EBUSY;
+				}
+			} else if ((i == LED_RED || i == LED_BLUE) &&
+				   priv->charge_monitoring && (priv->leds[i].battery_threshold > 0 || priv->charging || priv->full)) {
 				dev_dbg(dev, "%s control blocked\n", name);
 				return -EBUSY;
 			}
@@ -1485,7 +1679,7 @@ static ssize_t bicolor_threshold_store(struct device *dev,
 	ret = kstrtoul(buf, 10, &val);
 	if (ret)
 		return ret;
-	if (val != 0 && (val % 10 != 0 || val < 10 || val > 90))
+	if (val != 0 && (val % 10 != 0 || val < 10 || val > 100))
 		return -EINVAL;
 
 	priv->bicolor_battery_threshold = val;
@@ -1543,7 +1737,7 @@ static ssize_t ind_threshold_store(struct device *dev,
 	ret = kstrtoul(buf, 10, &val);
 	if (ret)
 		return ret;
-	if (val != 0 && (val % 10 != 0 || val < 10 || val > 90))
+	if (val != 0 && (val % 10 != 0 || val < 10 || val > 100))
 		return -EINVAL;
 
 	led->battery_threshold = val;
@@ -1735,22 +1929,12 @@ static int arkos4clone_led_suspend(struct device *dev)
 		send_pulse_count(priv->pulse_gpio, PULSE_MODE_OFF);
 	}
 
-	/* 电源灯：充电/充满走充电逻辑，非充电全部亮 */
-	if (priv->has_bicolor || priv->leds[LED_RED].valid || priv->leds[LED_BLUE].valid) {
-		if (priv->charging || priv->full) {
-			/* 充电/充满：走充电逻辑 */
-			arkos4clone_update_charge_leds(priv);
-		} else {
-			/* 非充电：全部亮（红蓝同时亮作为待机指示） */
-			if (priv->has_bicolor)
-				arkos4clone_bicolor_set(priv, 1);
-			if (priv->leds[LED_RED].valid)
-				arkos4clone_led_set_raw(&priv->leds[LED_RED], 1);
-			if (priv->leds[LED_BLUE].valid)
-				arkos4clone_led_set_raw(&priv->leds[LED_BLUE], 1);
-		}
-		/* 注意：不修改 cdev->brightness，保留用户原始设置用于 resume 恢复 */
-	}
+	/*
+	 * 电源灯与电量条：保持休眠前的状态不变（不再强制点亮/熄灭），
+	 * 仅停止电量条的充电动画。
+	 */
+	if (arkos4clone_has_pixel_leds(priv))
+		arkos4clone_pixel_chase_stop(priv);
 
 	return 0;
 }
@@ -1806,6 +1990,7 @@ static int arkos4clone_led_resume(struct device *dev)
 		if (priv->bicolor_battery_threshold > 0 ||
 		    priv->leds[LED_RED].battery_threshold > 0 ||
 		    priv->leds[LED_BLUE].battery_threshold > 0 ||
+		    arkos4clone_has_pixel_leds(priv) ||
 		    priv->charging || priv->full) {
 			/* 阈值模式或充电/充满：走充电逻辑 */
 			arkos4clone_update_charge_leds(priv);
@@ -1862,6 +2047,9 @@ static int arkos4clone_led_remove(struct platform_device *pdev)
 	arkos4clone_charge_monitor_exit(priv);
 	sysfs_remove_group(&pdev->dev.kobj, &arkos4clone_led_attr_group);
 
+	/* 停止电量条闪烁 */
+	arkos4clone_pixel_chase_stop(priv);
+
 	/* 关闭脉冲 LED */
 	if (priv->has_pulse_led) {
 		del_timer_sync(&priv->refresh_timer);
@@ -1896,6 +2084,11 @@ static void arkos4clone_led_shutdown(struct platform_device *pdev)
 			send_pulse_count(priv->pulse_gpio, PULSE_MODE_OFF);
 		}
 	}
+
+	if (priv && arkos4clone_has_pixel_leds(priv)) {
+		arkos4clone_pixel_chase_stop(priv);
+		arkos4clone_pixel_set_all(priv, 0);
+	}
 }
 
 /**
@@ -1922,6 +2115,7 @@ static int arkos4clone_led_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct device_node *np = dev->of_node;
+	struct device_node *pixel_np;
 	struct arkos4clone_led_priv *priv;
 	int i, ret, count = 0;
 
@@ -1959,11 +2153,23 @@ static int arkos4clone_led_probe(struct platform_device *pdev)
 		count++;
 
 	/* 初始化独立 LED */
+	pixel_np = of_find_compatible_node(NULL, NULL, "rk817,charger");
 	for (i = 0; i < MAX_LEDS; i++) {
 		enum of_gpio_flags flags;
 		int gpio;
 
-		gpio = of_get_named_gpio_flags(np, led_names[i], 0, &flags);
+		if (LED_IS_PIXEL(i) && pixel_np) {
+			char prop[40];
+
+			snprintf(prop, sizeof(prop), "avrman-charger-led%d-gpio",
+				 i - LED_PIXEL0);
+			gpio = of_get_named_gpio_flags(pixel_np, prop, 0, &flags);
+			if (!gpio_is_valid(gpio))
+				gpio = of_get_named_gpio_flags(np, led_names[i],
+							       0, &flags);
+		} else {
+			gpio = of_get_named_gpio_flags(np, led_names[i], 0, &flags);
+		}
 		if (gpio_is_valid(gpio)) {
 			bool active_low = (flags & OF_GPIO_ACTIVE_LOW) != 0;
 			ret = arkos4clone_led_init(dev, &priv->leds[i],
@@ -1973,6 +2179,16 @@ static int arkos4clone_led_probe(struct platform_device *pdev)
 				count++;
 		}
 	}
+	of_node_put(pixel_np);
+
+	/* 电量条默认：led1 红灯仅低电(<20%)，led2..5 为 20/40/60/80% 递增 */
+	for (i = LED_PIXEL0; i < LED_PIXEL0 + PIXEL_LED_COUNT; i++)
+		if (priv->leds[i].valid)
+			priv->leds[i].battery_threshold =
+				(i == LED_PIXEL0) ? 0 : (i - LED_PIXEL0) * 20;
+
+	INIT_DELAYED_WORK(&priv->pixel_chase_work,
+			  arkos4clone_pixel_chase_work);
 
 	if (count == 0) {
 		dev_warn(dev, "No LEDs configured\n");

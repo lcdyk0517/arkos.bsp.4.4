@@ -21,6 +21,7 @@
 #include <linux/clk-provider.h>
 #include <linux/io.h>
 #include <linux/of.h>
+#include <linux/rockchip/cpu.h>
 #include <linux/rockchip/rockchip_sip.h>
 #include <linux/slab.h>
 #include <soc/rockchip/rockchip_dmc.h>
@@ -30,6 +31,7 @@
 #ifdef CONFIG_ARM
 #include <asm/psci.h>
 #endif
+#include <asm/cacheflush.h>
 
 #include "clk.h"
 
@@ -232,6 +234,17 @@ struct rockchip_ddrclk_data {
 
 static struct rockchip_ddrclk_data ddr_data;
 
+/*
+ * The PX30S ATF reads the DDR FSP parameters from the share page requested
+ * by the DMC driver, so SET_RATE must use that same page.
+ */
+void rockchip_set_ddrclk_params(void __iomem *params)
+{
+	ddr_data.share_memory = params;
+	ddr_data.inited_flag = 1;
+}
+EXPORT_SYMBOL(rockchip_set_ddrclk_params);
+
 static void rockchip_ddrclk_data_init(void)
 {
 	struct arm_smccc_res res;
@@ -257,15 +270,27 @@ static int rockchip_ddrclk_sip_set_rate_v2(struct clk_hw *hw,
 	p = (struct share_params *)ddr_data.share_memory;
 
 	p->hz = drate;
-	p->lcdc_type = rk_drm_get_lcdc_type();
-	p->wait_flag1 = 1;
-	p->wait_flag0 = 1;
+	if (soc_is_px30s()) {
+		/* proven PX30S sequence: no lcdc/vblank handshake */
+		p->lcdc_type = 0;
+		p->wait_flag1 = 0;
+		p->wait_flag0 = 0;
+		__flush_dcache_area(p, 0x1000);
+	} else {
+		p->lcdc_type = rk_drm_get_lcdc_type();
+		p->wait_flag1 = 1;
+		p->wait_flag0 = 1;
+	}
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_SET_RATE);
 
-	if ((int)res.a1 == SIP_RET_SET_RATE_TIMEOUT)
+	if ((int)res.a1 == SIP_RET_SET_RATE_TIMEOUT) {
 		rockchip_dmcfreq_wait_complete();
+		return soc_is_px30s() ? 0 : res.a0;
+	}
+	if (soc_is_px30s() && res.a1)
+		return -EIO;
 
 	return res.a0;
 }
@@ -299,10 +324,13 @@ static long rockchip_ddrclk_sip_round_rate_v2(struct clk_hw *hw,
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_ROUND_RATE);
-	if (!res.a0)
+	if (!res.a0 && res.a1)
 		return res.a1;
-	else
-		return 0;
+	if (soc_is_px30s())
+		/* ATF cannot round this rate: keep the requested one */
+		return rate;
+
+	return 0;
 }
 
 static const struct clk_ops rockchip_ddrclk_sip_ops_v2 = {
