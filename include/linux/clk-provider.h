@@ -35,6 +35,8 @@
 #define CLK_KEEP_REQ_RATE	BIT(12) /* keep reqrate on parent rate change */
 /* parents need enable during gate/ungate, set rate and re-parent */
 #define CLK_OPS_PARENT_ENABLE	BIT(13)
+/* Return provider errors for direct firmware rate requests. */
+#define CLK_SET_RATE_REPORT_ERROR BIT(14)
 
 struct clk;
 struct clk_hw;

@@ -1485,8 +1485,9 @@ static int clk_core_set_rate_nolock(struct clk_core *core,
  * walk down a subtree and set the new rates notifying the rate
  * change on the way
  */
-static void clk_change_rate(struct clk_core *core)
+static int clk_change_rate(struct clk_core *core)
 {
+	int ret = 0;
 	struct clk_core *child;
 	struct hlist_node *tmp;
 	unsigned long old_rate;
@@ -1537,7 +1538,8 @@ static void clk_change_rate(struct clk_core *core)
 	trace_clk_set_rate(core, core->new_rate);
 
 	if (!skip_set_rate && core->ops->set_rate)
-		core->ops->set_rate(core->hw, core->new_rate, best_parent_rate);
+		ret = core->ops->set_rate(core->hw, core->new_rate,
+					  best_parent_rate);
 
 	trace_clk_set_rate_complete(core, core->new_rate);
 
@@ -1554,6 +1556,12 @@ static void clk_change_rate(struct clk_core *core)
 
 	if (core->flags & CLK_OPS_PARENT_ENABLE)
 		clk_core_disable_unprepare(parent);
+
+	/* Firmware can reject a request even after PRE_RATE_CHANGE. */
+	if (ret && (core->flags & CLK_SET_RATE_REPORT_ERROR)) {
+		clk_propagate_rate_change(core, ABORT_RATE_CHANGE);
+		return ret;
+	}
 
 	if (core->notifier_count && old_rate != core->rate)
 		__clk_notify(core, POST_RATE_CHANGE, old_rate, core->rate);
@@ -1581,6 +1589,8 @@ static void clk_change_rate(struct clk_core *core)
 					    && core->new_rate != old_rate
 					    && core->new_rate != core->req_rate)
 		clk_core_set_rate_nolock(core, core->req_rate);
+
+	return 0;
 }
 
 static int clk_core_set_rate_nolock(struct clk_core *core,
@@ -1616,10 +1626,12 @@ static int clk_core_set_rate_nolock(struct clk_core *core,
 		return -EBUSY;
 	}
 
+	/* Keep the last successful request if firmware refused this one. */
+	rate = core->req_rate;
 	core->req_rate = req_rate;
-
-	/* change the rates */
-	clk_change_rate(top);
+	ret = clk_change_rate(top);
+	if (ret)
+		core->req_rate = rate;
 
 	return ret;
 }
