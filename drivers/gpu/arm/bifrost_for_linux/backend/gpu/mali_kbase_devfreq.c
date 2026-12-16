@@ -33,6 +33,8 @@
 #endif
 
 #include <linux/version.h>
+#include <linux/pm_runtime.h>
+#include <linux/rockchip/cpu.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 13, 0)
 #include <linux/pm_opp.h>
 #else /* Linux >= 3.13 */
@@ -160,12 +162,19 @@ kbase_devfreq_target(struct device *dev, unsigned long *target_freq, u32 flags)
 	}
 #endif
 
+	/* PX30S: the GPU PVTPLL clock needs the power domain on to change */
+	if (soc_is_px30s())
+		pm_runtime_get_sync(dev);
 	err = clk_set_rate(kbdev->clock, freq);
 	if (err) {
 		dev_err(dev, "Failed to set clock %lu (target %lu)\n",
 				freq, *target_freq);
+		if (soc_is_px30s())
+			pm_runtime_put_sync(dev);
 		return err;
 	}
+	if (soc_is_px30s())
+		pm_runtime_put_sync(dev);
 
 #ifdef CONFIG_REGULATOR
 	if (kbdev->regulator && kbdev->current_voltage != voltage
