@@ -267,12 +267,11 @@
 		regulator-max-microvolt = <3800000>;
 	};
 	
-	vcc_host: vcc_host {
+	vbus_host: vbus_host {
 		compatible = "regulator-fixed";
-		regulator-name = "vcc-host";
+		regulator-name = "vbus_host";
 		gpio = <&gpio0 RK_PB7 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		vin-supply = <&vccsys>;
 	};
 	
@@ -871,7 +870,8 @@
 	};
 	
 	u2phy_otg: otg-port {
-		status = "disabled";
+		status = "okay";
+		vbus-supply = <&vbus_host>;
 	};
 };
 

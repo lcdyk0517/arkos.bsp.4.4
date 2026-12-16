@@ -285,7 +285,6 @@
 		regulator-name = "vbus_host";
 		gpio = <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		vin-supply = <&vccsys>;
 	};
 	
@@ -890,12 +889,12 @@
 	};
 	
 	u2phy_otg: otg-port {
-		status = "disabled";
+		status = "okay";
+		vbus-supply = <&vbus_host>;
 	};
 };
 
 &usb20_otg {
-	vbus-supply = <&vbus_host>;
 	status = "okay";
 };
 
