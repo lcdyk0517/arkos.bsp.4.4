@@ -285,7 +285,7 @@
 		simple-audio-card,format = "i2s";
 		simple-audio-card,name = "rockchip,rk817-codec";
 		simple-audio-card,mclk-fs = <256>;
-		simple-audio-card,widgets = "Headphone", "Headphones";
+		simple-audio-card,widgets = "Headphone", "Headphone Jack";
 		simple-audio-card,hp-det-gpio = <&gpio0 RK_PB3 GPIO_ACTIVE_LOW>;
 		simple-audio-card,codec-hp-det = <1>;
 		pinctrl-names = "default";
@@ -818,7 +818,7 @@
 
 /* I2S 1 Channel Used */
 &i2s1_2ch {
-	status = "disabled";
+	status = "okay";
 	#sound-dai-cells = <0>;
 };
 
