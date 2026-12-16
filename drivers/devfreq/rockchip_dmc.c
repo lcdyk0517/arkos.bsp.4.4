@@ -1866,14 +1866,27 @@ static const char * const px30s_fsp_params_names[] = {
 	[9] = "lpddr5_params",
 };
 
-static const char *px30s_fsp_params_name(struct device *dev)
+static const char *px30s_fsp_params_name(struct device *dev,
+					 const struct device_node *fsp)
 {
 	struct device_node *np;
 	struct regmap *pmugrf;
-	const char *name = of_machine_is_compatible("gamemt,e6") ?
-			   "lpddr3_params" : "lpddr4_params";
+	const char *name = "lpddr4_params";
 	u32 reg2, reg3, type;
 	int ret;
+
+	/* PMUGRF DRAM type encoding. Use the DT fallback only if detection fails. */
+	if (!of_property_read_u32(fsp, "rockchip,fallback-dram-type", &type)) {
+		if (type < ARRAY_SIZE(px30s_fsp_params_names) &&
+		    px30s_fsp_params_names[type])
+			name = px30s_fsp_params_names[type];
+		else
+			dev_warn(dev, "invalid fallback DRAM type %u\n", type);
+	} else if (of_find_property(fsp, "lpddr3_params", NULL) &&
+		   !of_find_property(fsp, "lpddr4_params", NULL)) {
+		/* Older DTs may provide only the LPDDR3 table. */
+		name = "lpddr3_params";
+	}
 
 	np = of_find_compatible_node(NULL, NULL, "rockchip,px30-pmugrf");
 	if (!np)
@@ -1920,7 +1933,7 @@ static int of_get_px30s_fsp_params(struct device *dev, uint32_t *timing)
 	of_property_read_u32(np_fsp, "phy_de_skew_en", &v);
 	timing[1] = v;
 
-	name = px30s_fsp_params_name(dev);
+	name = px30s_fsp_params_name(dev, np_fsp);
 	np_params = of_parse_phandle(np_fsp, name, 0);
 	if (!np_params) {
 		dev_err(dev, "no %s node\n", name);

@@ -342,6 +342,10 @@
 	status = "okay";
 };
 
+&dmc_fsp {
+	rockchip,fallback-dram-type = <7>; /* LPDDR4 */
+};
+
 &dmc {
 	center-supply = <&vdd_logic>;
 	ddr_timing = <&ddr_timing>;
