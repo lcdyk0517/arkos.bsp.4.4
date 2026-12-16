@@ -89,6 +89,11 @@ struct rockchip_drm_mode_set {
 };
 
 #ifndef MODULE
+/* the flags this driver adds to a mode on top of the DRM ones */
+#define ROCKCHIP_MODE_DRIVER_FLAGS					\
+	(DRM_MODE_FLAG_PPIXDATA | DRM_MODE_FLAG_XMIRROR |			\
+	 DRM_MODE_FLAG_YMIRROR)
+
 static struct drm_crtc *find_crtc_by_node(struct drm_device *drm_dev,
 					  struct device_node *node)
 {
@@ -489,13 +494,21 @@ static int setup_initial_state(struct drm_device *drm_dev,
 		goto error_conn;
 	}
 
+	/*
+	 * The bootloader reports the sync flags of the mode it drove. The
+	 * mirror flags and the pixel clock polarity flag are this driver's
+	 * own, and the bootloader takes them from the device tree as this
+	 * does, so they are not compared: with them a panel whose timing
+	 * has pixelclk-active = <1> (DRM_MODE_FLAG_PPIXDATA) never matched
+	 * and its display was never handed over.
+	 */
 	list_for_each_entry(mode, &connector->modes, head) {
 		if (mode->hdisplay == set->hdisplay &&
 		    mode->vdisplay == set->vdisplay &&
 		    mode->crtc_hsync_end == set->crtc_hsync_end &&
 		    mode->crtc_vsync_end == set->crtc_vsync_end &&
 		    drm_mode_vrefresh(mode) == set->vrefresh &&
-		    mode->flags == set->flags) {
+		    (mode->flags & ~ROCKCHIP_MODE_DRIVER_FLAGS) == set->flags) {
 			found = 1;
 			match = 1;
 			break;
@@ -575,6 +588,15 @@ static int setup_initial_state(struct drm_device *drm_dev,
 		primary_state->crtc_w = hdisplay;
 		primary_state->crtc_h = vdisplay;
 	}
+
+	/* For a handed-over screen that stays dark: what was set up */
+	dev_info(drm_dev->dev,
+		 "logo: connector[%s] crtc[%d], mode %dx%d@%d %dkHz %s, frame %dx%d at %d,%d\n",
+		 connector->name, pipe, mode->hdisplay, mode->vdisplay,
+		 drm_mode_vrefresh(mode), mode->clock,
+		 match && is_crtc_enabled ? "kept from the bootloader" : "set up again",
+		 fb_width, fb_height, primary_state->crtc_x,
+		 primary_state->crtc_y);
 
 	return 0;
 
@@ -805,6 +827,17 @@ static void show_loader_logo(struct drm_device *drm_dev)
 		WARN_ON(update_state(drm_dev, state, set, &plane_mask));
 
 	ret = drm_atomic_commit(state);
+	/* For a handed-over screen that stays dark: did the commit go through */
+	{
+		struct rockchip_drm_mode_set *entry;
+		unsigned int num = 0;
+
+		list_for_each_entry(entry, &mode_set_list, head)
+			num++;
+		dev_info(drm_dev->dev,
+			 "logo: %u display(s) handed over by the bootloader, commit %s (%d)\n",
+			 num, ret ? "failed" : "done", ret);
+	}
 	drm_atomic_clean_old_fb(drm_dev, plane_mask, ret);
 
 	list_for_each_entry_safe(set, tmp, &mode_set_list, head) {

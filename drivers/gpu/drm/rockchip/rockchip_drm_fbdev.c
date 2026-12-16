@@ -16,6 +16,7 @@
 #include <drm/drmP.h>
 #include <drm/drm_fb_helper.h>
 #include <drm/drm_crtc_helper.h>
+#include <linux/fbcon.h>
 
 #include "rockchip_drm_drv.h"
 #include "rockchip_drm_gem.h"
@@ -87,7 +88,7 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	unsigned long offset;
 	struct fb_info *fbi;
 	size_t size;
-	int ret;
+	int ret, i;
 
 	bytes_per_pixel = DIV_ROUND_UP(sizes->surface_bpp, 8);
 
@@ -118,6 +119,21 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 		dev_err(dev->dev, "Failed to allocate DRM framebuffer.\n");
 		ret = PTR_ERR(helper->fb);
 		goto err_release_fbi;
+	}
+
+	/*
+	 * The console takes the display over from the logo the bootloader
+	 * handed over: start with a copy of it, or the screen goes black
+	 * here, right after the kernel put the logo on.  The copy is all
+	 * the console starts with: fbcon keeps it until text is written.
+	 */
+	for (i = 0; i < helper->crtc_count; i++) {
+		if (helper->crtc_info[i].mode_set.crtc &&
+		    rockchip_drm_fb_copy_logo(helper->fb,
+					      helper->crtc_info[i].mode_set.crtc)) {
+			fbcon_handover_logo(fbi);
+			break;
+		}
 	}
 
 	fbi->par = helper;

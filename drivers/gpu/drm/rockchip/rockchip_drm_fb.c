@@ -55,6 +55,77 @@ void *rockchip_fb_get_kvaddr(struct drm_framebuffer *fb, unsigned int plane)
 	return rk_fb->kvaddr[plane];
 }
 
+/*
+ * The console is about to take the display over from the logo the
+ * bootloader handed over (see rockchip_drm_show_logo()), and its
+ * framebuffer is new and empty: without a copy of the logo the screen
+ * goes black as soon as the console is registered, right after the logo
+ * was put on. "dst" is the framebuffer of the console, "crtc" the one
+ * whose primary plane shows the logo now, at (crtc_x, crtc_y) and 1:1
+ * (the bootloader's window has no scaler). Returns 1 when a logo was
+ * copied.
+ */
+int rockchip_drm_fb_copy_logo(struct drm_framebuffer *dst,
+			      struct drm_crtc *crtc)
+{
+	struct drm_plane_state *plane_state = crtc->primary->state;
+	struct drm_framebuffer *logo;
+	u8 *src, *dst_base;
+	int cpp, x0, x1, y0, y1, x, y;
+
+	if (!plane_state || !plane_state->fb || plane_state->crtc != crtc) {
+		dev_info(dst->dev->dev,
+			 "logo: no frame on the primary plane to start the console with\n");
+		return 0;
+	}
+
+	logo = plane_state->fb;
+	/* the layout of the pixels has to be the console's */
+	if (!rockchip_fb_is_logo(logo) ||
+	    logo->pixel_format != dst->pixel_format) {
+		dev_info(dst->dev->dev,
+			 "logo: the frame on the plane is %sthe one of the bootloader, formats %4.4s and %4.4s\n",
+			 rockchip_fb_is_logo(logo) ? "" : "not ",
+			 (char *)&logo->pixel_format,
+			 (char *)&dst->pixel_format);
+		return 0;
+	}
+
+	cpp = dst->bits_per_pixel / 8;
+	src = rockchip_fb_get_kvaddr(logo, 0);
+	dst_base = rockchip_fb_get_kvaddr(dst, 0);
+	if (!src || !dst_base)
+		return 0;
+	src += logo->offsets[0];
+
+	/* the part of the logo that lies on the console's framebuffer */
+	x0 = max_t(int, 0, plane_state->crtc_x);
+	x1 = min_t(int, dst->width,
+		   plane_state->crtc_x + (int)logo->width);
+	y0 = max_t(int, 0, plane_state->crtc_y);
+	y1 = min_t(int, dst->height,
+		   plane_state->crtc_y + (int)logo->height);
+	if (x1 <= x0 || y1 <= y0)
+		return 0;
+
+	/* black around the logo */
+	memset(dst_base, 0, dst->pitches[0] * dst->height);
+
+	for (y = y0; y < y1; y++) {
+		x = plane_state->crtc_x;
+		memcpy(dst_base + y * dst->pitches[0] + x0 * cpp,
+		       src + (y - (int)plane_state->crtc_y) * logo->pitches[0] +
+		       (x0 - x) * cpp,
+		       (x1 - x0) * cpp);
+	}
+
+	dev_info(dst->dev->dev,
+		 "drm: the console starts with the boot logo %dx%d at %d,%d\n",
+		 x1 - x0, y1 - y0, x0, y0);
+
+	return 1;
+}
+
 static void rockchip_drm_fb_destroy(struct drm_framebuffer *fb)
 {
 	struct rockchip_drm_fb *rockchip_fb = to_rockchip_fb(fb);

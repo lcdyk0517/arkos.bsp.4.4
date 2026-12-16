@@ -98,6 +98,17 @@ static int pwm_backlight_update_status(struct backlight_device *bl)
 	int brightness = bl->props.brightness;
 	int duty_cycle;
 
+	/* each time the light is switched on or off: why */
+	if (bl->props.power != FB_BLANK_UNBLANK ||
+	    bl->props.fb_blank != FB_BLANK_UNBLANK ||
+	    bl->props.state & BL_CORE_FBBLANK)
+		brightness = 0;
+	if ((brightness > 0) != pb->enabled)
+		dev_info(pb->dev,
+			 "backlight: %s (level %d, power %d, fb blank %d, flags %x)\n",
+			 brightness > 0 ? "on" : "off", brightness,
+			 bl->props.power, bl->props.fb_blank, bl->props.state);
+
 	if (bl->props.power != FB_BLANK_UNBLANK ||
 	    bl->props.fb_blank != FB_BLANK_UNBLANK ||
 	    bl->props.state & BL_CORE_FBBLANK)
@@ -346,6 +357,12 @@ static int pwm_backlight_probe(struct platform_device *pdev)
 
 	bl->props.brightness = data->dft_brightness;
 	bl->props.power = initial_blank;
+	dev_info(&pdev->dev,
+		 "backlight: starts %s (power supply %s, pwm %s, level %d of %d)\n",
+		 initial_blank == FB_BLANK_UNBLANK ? "on" : "off",
+		 regulator_is_enabled(pb->power_supply) ? "on" : "off",
+		 pwm_is_enabled(pb->pwm) ? "running" : "stopped",
+		 bl->props.brightness, bl->props.max_brightness);
 	backlight_update_status(bl);
 
 	platform_set_drvdata(pdev, bl);

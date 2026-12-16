@@ -1176,15 +1176,21 @@ static int panel_simple_probe(struct device *dev, const struct panel_desc *desc)
 				panel->reset_gpio);
 			return err;
 		}
+		panel->reset_gpio_active =
+			(flags & OF_GPIO_ACTIVE_LOW) ? 0 : 1;
+		/*
+		 * The pin becomes an output at the level that does not
+		 * reset the panel: driving it to reset here held a panel
+		 * that the bootloader brought up in reset until it was
+		 * prepared for the first time.
+		 */
 		err = gpio_direction_output(panel->reset_gpio,
-			panel->reset_gpio_active);
+			!panel->reset_gpio_active);
 		if (err < 0) {
 			dev_err(dev, "failed to request output reset-gpios %d\n",
 				panel->reset_gpio);
 			return err;
 		}
-		panel->reset_gpio_active =
-			(flags & OF_GPIO_ACTIVE_LOW) ? 0 : 1;
 
 		dev_info(dev, "reset-pin gpio = %d, active = %d\n",
 			panel->reset_gpio, panel->reset_gpio_active);

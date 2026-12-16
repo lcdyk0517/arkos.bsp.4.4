@@ -33,6 +33,10 @@ dma_addr_t rockchip_fb_get_dma_addr(struct drm_framebuffer *fb,
 				    unsigned int plane);
 void *rockchip_fb_get_kvaddr(struct drm_framebuffer *fb, unsigned int plane);
 
+struct drm_crtc;
+int rockchip_drm_fb_copy_logo(struct drm_framebuffer *dst,
+			      struct drm_crtc *crtc);
+
 #define to_rockchip_fb(x) container_of(x, struct rockchip_drm_fb, fb)
 
 struct rockchip_drm_fb {
