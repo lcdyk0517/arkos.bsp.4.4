@@ -21,6 +21,7 @@
 #include <linux/clk-provider.h>
 #include <linux/io.h>
 #include <linux/of.h>
+#include <linux/rockchip/cpu.h>
 #include <linux/rockchip/rockchip_sip.h>
 #include <linux/slab.h>
 #include <soc/rockchip/rockchip_dmc.h>
@@ -30,6 +31,7 @@
 #ifdef CONFIG_ARM
 #include <asm/psci.h>
 #endif
+#include <asm/cacheflush.h>
 
 #include "clk.h"
 
@@ -232,6 +234,17 @@ struct rockchip_ddrclk_data {
 
 static struct rockchip_ddrclk_data ddr_data;
 
+/*
+ * The PX30S ATF reads the DDR FSP parameters from the share page requested
+ * by the DMC driver, so SET_RATE must use that same page.
+ */
+void rockchip_set_ddrclk_params(void __iomem *params)
+{
+	ddr_data.share_memory = params;
+	ddr_data.inited_flag = 1;
+}
+EXPORT_SYMBOL(rockchip_set_ddrclk_params);
+
 static void rockchip_ddrclk_data_init(void)
 {
 	struct arm_smccc_res res;
@@ -257,15 +270,37 @@ static int rockchip_ddrclk_sip_set_rate_v2(struct clk_hw *hw,
 	p = (struct share_params *)ddr_data.share_memory;
 
 	p->hz = drate;
-	p->lcdc_type = rk_drm_get_lcdc_type();
-	p->wait_flag1 = 1;
-	p->wait_flag0 = 1;
+	if (soc_is_px30s()) {
+		/* proven PX30S sequence: no lcdc/vblank handshake */
+		p->lcdc_type = 0;
+		p->wait_flag1 = 0;
+		p->wait_flag0 = 0;
+		__flush_dcache_area(p, 0x1000);
+	} else {
+		p->lcdc_type = rk_drm_get_lcdc_type();
+		p->wait_flag1 = 1;
+		p->wait_flag0 = 1;
+	}
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_SET_RATE);
 
-	if ((int)res.a1 == SIP_RET_SET_RATE_TIMEOUT)
+	if ((int)res.a1 == SIP_RET_SET_RATE_TIMEOUT) {
+		if (soc_is_px30s()) {
+			pr_info_ratelimited("PX30S DDR: waiting for %lu Hz\n", drate);
+			return rockchip_dmcfreq_wait_complete();
+		}
 		rockchip_dmcfreq_wait_complete();
+		return res.a0;
+	}
+	/* BL31 v1.37 returns the applied rate in a1 on success. The
+	 * DMC driver checks GET_RATE before it lowers the voltage.
+	 */
+	if (soc_is_px30s() && (res.a0 || (s32)res.a1 < 0)) {
+		pr_err_ratelimited("PX30S DDR: SET_RATE %lu failed %lx/%lx\n",
+				   drate, res.a0, res.a1);
+		return -EIO;
+	}
 
 	return res.a0;
 }
@@ -296,13 +331,18 @@ static long rockchip_ddrclk_sip_round_rate_v2(struct clk_hw *hw,
 	p = (struct share_params *)ddr_data.share_memory;
 
 	p->hz = rate;
+	if (soc_is_px30s())
+		__flush_dcache_area(p, sizeof(*p));
 
 	res = sip_smc_dram(SHARE_PAGE_TYPE_DDR, 0,
 			   ROCKCHIP_SIP_CONFIG_DRAM_ROUND_RATE);
-	if (!res.a0)
+	if (!res.a0 && res.a1)
 		return res.a1;
-	else
-		return 0;
+	if (soc_is_px30s())
+		/* ATF cannot round this rate: keep the requested one */
+		return rate;
+
+	return 0;
 }
 
 static const struct clk_ops rockchip_ddrclk_sip_ops_v2 = {
@@ -349,6 +389,8 @@ rockchip_clk_register_ddrclk(const char *name, int flags,
 		init.ops = &rockchip_ddrclk_scpi_ops;
 		break;
 	case ROCKCHIP_DDRCLK_SIP_V2:
+		if (soc_is_px30s())
+			init.flags |= CLK_SET_RATE_REPORT_ERROR;
 		init.ops = &rockchip_ddrclk_sip_ops_v2;
 		break;
 	default:
