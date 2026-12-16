@@ -107,6 +107,7 @@ enum rockchip_pin_drv_type {
 	DRV_TYPE_IO_3V3_ONLY,
 	DRV_TYPE_IO_WIDE_LEVEL,
 	DRV_TYPE_IO_NARROW_LEVEL,
+	DRV_TYPE_IO_SMIC,
 	DRV_TYPE_MAX
 };
 
@@ -276,6 +277,11 @@ struct rockchip_pin_bank {
 			{ .drv_type = drv3, .offset = -1 },		\
 		},							\
 	}
+
+#define GROUP_IOMUX_DRV_FLAGS(ID, PIN, LABEL, MTYPE, DTYPE)		\
+	PIN_BANK_IOMUX_DRV_FLAGS(ID, PIN, LABEL,			\
+				 MTYPE, MTYPE, MTYPE, MTYPE,		\
+				 DTYPE, DTYPE, DTYPE, DTYPE)
 
 #define PIN_BANK_IOMUX_FLAGS_OFFSET_DRV_FLAGS(id, pins, label, iom0,	\
 					     iom1, iom2, iom3, offset0,	\
@@ -2677,7 +2683,8 @@ static int rockchip_perpin_drv_list[DRV_TYPE_MAX][8] = {
 	{ 4, 6, 8, 10, 12, 14, 16, 18 },
 	{ 4, 7, 10, 13, 16, 19, 22, 26 },
 	{ 0, 6, 12, 18, -1, -1, -1, -1 },
-	{ 4, 8, 12, 16, -1, -1, -1, -1 }
+	{ 4, 8, 12, 16, -1, -1, -1, -1 },
+	{ 0, 2, 4, 6, 6, 8, 10, 12 }
 };
 
 static int rockchip_get_drive_perpin(struct rockchip_pin_bank *bank,
@@ -2775,6 +2782,7 @@ static int rockchip_get_drive_perpin(struct rockchip_pin_bank *bank,
 	case DRV_TYPE_IO_1V8_OR_3V0:
 	case DRV_TYPE_IO_1V8_ONLY:
 	case DRV_TYPE_IO_NARROW_LEVEL:
+	case DRV_TYPE_IO_SMIC:
 		rmask_bits = RK3288_DRV_BITS_PER_PIN;
 		break;
 	default:
@@ -2789,6 +2797,20 @@ static int rockchip_get_drive_perpin(struct rockchip_pin_bank *bank,
 
 	data >>= bit;
 	data &= (1 << rmask_bits) - 1;
+
+	if ((drv_type == DRV_TYPE_IO_SMIC) && ctrl->slew_rate_calc_reg) {
+		u32 tmp = 0;
+
+		ctrl->slew_rate_calc_reg(bank, pin_num, &regmap, &reg, &bit);
+		ret = regmap_read(regmap, reg, &tmp);
+		if (ret)
+			return ret;
+
+		tmp >>= bit;
+		tmp &= 0x1;
+
+		data |= tmp << 2;
+	}
 
 	return rockchip_perpin_drv_list[drv_type][data];
 }
@@ -2924,6 +2946,7 @@ static int rockchip_set_drive_perpin(struct rockchip_pin_bank *bank,
 	case DRV_TYPE_IO_1V8_OR_3V0:
 	case DRV_TYPE_IO_1V8_ONLY:
 	case DRV_TYPE_IO_NARROW_LEVEL:
+	case DRV_TYPE_IO_SMIC:
 		rmask_bits = RK3288_DRV_BITS_PER_PIN;
 		break;
 	default:
@@ -2937,9 +2960,18 @@ static int rockchip_set_drive_perpin(struct rockchip_pin_bank *bank,
 	rmask = data | (data >> 16);
 	data |= (ret << bit);
 
+	i = ret;
 	ret = regmap_update_bits(regmap, reg, rmask, data);
+	if (ret)
+		return ret;
 
-	return ret;
+	if ((drv_type == DRV_TYPE_IO_SMIC) && ctrl->slew_rate_calc_reg) {
+		ctrl->slew_rate_calc_reg(bank, pin_num, &regmap, &reg, &bit);
+		data = BIT(bit + 16) | (((i >> 2) & 0x1) << bit);
+		return regmap_write(regmap, reg, data);
+	}
+
+	return 0;
 }
 
 static int rockchip_pull_list[PULL_TYPE_MAX][4] = {
@@ -4346,6 +4378,8 @@ static int rk3308b_ctrl_data_re_init(struct rockchip_pin_ctrl *ctrl)
 }
 
 /* retrieve the soc specific data */
+static struct rockchip_pin_bank px30s_pin_banks[];
+
 static struct rockchip_pin_ctrl *rockchip_pinctrl_get_soc_data(
 						struct rockchip_pinctrl *d,
 						struct platform_device *pdev)
@@ -4359,6 +4393,8 @@ static struct rockchip_pin_ctrl *rockchip_pinctrl_get_soc_data(
 
 	match = of_match_node(rockchip_pinctrl_dt_match, node);
 	ctrl = (struct rockchip_pin_ctrl *)match->data;
+	if (IS_ENABLED(CONFIG_CPU_PX30) && soc_is_px30s())
+		ctrl->pin_banks = px30s_pin_banks;
 
 	for_each_child_of_node(node, np) {
 		if (!of_find_property(np, "gpio-controller", NULL))
@@ -4685,6 +4721,13 @@ static struct rockchip_pin_bank px30_pin_banks[] = {
 					     IOMUX_WIDTH_4BIT,
 					     IOMUX_WIDTH_4BIT
 			    ),
+};
+
+static struct rockchip_pin_bank px30s_pin_banks[] = {
+	GROUP_IOMUX_DRV_FLAGS(0, 32, "gpio0", IOMUX_SOURCE_PMU, DRV_TYPE_IO_SMIC),
+	GROUP_IOMUX_DRV_FLAGS(1, 32, "gpio1", IOMUX_WIDTH_4BIT, DRV_TYPE_IO_SMIC),
+	GROUP_IOMUX_DRV_FLAGS(2, 32, "gpio2", IOMUX_WIDTH_4BIT, DRV_TYPE_IO_SMIC),
+	GROUP_IOMUX_DRV_FLAGS(3, 32, "gpio3", IOMUX_WIDTH_4BIT, DRV_TYPE_IO_SMIC),
 };
 
 static struct rockchip_pin_ctrl px30_pin_ctrl = {
