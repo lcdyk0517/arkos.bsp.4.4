@@ -394,12 +394,29 @@ static int rockchip_cpufreq_policy_notifier(struct notifier_block *nb,
 	struct cluster_info *cluster;
 	int cpu = policy->cpu;
 
-	if (event != CPUFREQ_ADJUST)
+	if (event != CPUFREQ_ADJUST && event != CPUFREQ_START)
 		return NOTIFY_OK;
 
 	cluster = rockchip_cluster_info_lookup(cpu);
 	if (!cluster)
 		return NOTIFY_DONE;
+
+	/* START gets the real policy. ADJUST only sees a temporary copy.
+	 * Seed the user limit once so resume keeps it, including any later
+	 * scaling_max_freq change made by userspace.
+	 */
+	if (event == CPUFREQ_START) {
+		if (soc_is_px30s() && boot_cpufreq && !cluster->boot_limit_applied) {
+			unsigned int limit = clamp(boot_cpufreq, policy->min,
+						   policy->max);
+
+			policy->user_policy.max = limit;
+			policy->max = limit;
+			cluster->boot_limit_applied = true;
+			pr_info("PX30S initial policy max %u kHz\n", limit);
+		}
+		return NOTIFY_OK;
+	}
 
 	if (cluster->scale_rate && cluster->scale_rate < policy->max)
 		cpufreq_verify_within_limits(policy, 0, cluster->scale_rate);

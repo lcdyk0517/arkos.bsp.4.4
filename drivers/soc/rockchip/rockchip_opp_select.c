@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: GPL-2.0+
  */
 #include <linux/clk.h>
+#include <linux/cpu.h>
 #include <linux/cpufreq.h>
+#include <linux/rockchip/cpu.h>
 #include <linux/devfreq.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/regulator/consumer.h>
@@ -782,6 +784,40 @@ out:
 	return ret;
 }
 
+/*
+ * cpufreq-dt populates its own OPP table, bypassing rockchip_init_opp_table().
+ * PX30S SCMI clocks have no CRU PLL scale to enforce max_cpufreq. Remove
+ * higher OPPs before cpufreq constructs its shared frequency table.
+ */
+static void px30s_limit_cpu_opps(struct device *dev, unsigned long limit_khz)
+{
+	struct dev_pm_opp *opp;
+	unsigned long rate = 0;
+	unsigned int removed = 0;
+
+	/* Always retain the lowest usable OPP, even for a bad boot limit. */
+	rcu_read_lock();
+	opp = dev_pm_opp_find_freq_ceil(dev, &rate);
+	rcu_read_unlock();
+	if (IS_ERR(opp))
+		return;
+
+	for (;;) {
+		rate++;
+		rcu_read_lock();
+		opp = dev_pm_opp_find_freq_ceil(dev, &rate);
+		rcu_read_unlock();
+		if (IS_ERR(opp))
+			break;
+		if (rate > limit_khz * 1000) {
+			dev_pm_opp_remove(dev, rate);
+			removed++;
+		}
+	}
+	dev_info(dev, "PX30S CPU limit %lu kHz, removed %u OPPs\n",
+		 limit_khz, removed);
+}
+
 int rockchip_adjust_power_scale(struct device *dev, int scale)
 {
 	struct device_node *np;
@@ -797,6 +833,9 @@ int rockchip_adjust_power_scale(struct device *dev, int scale)
 		dev_warn(dev, "OPP-v2 not supported\n");
 		return -ENOENT;
 	}
+	if (soc_is_px30s() && dev->bus == &cpu_subsys && max_cpufreq)
+		px30s_limit_cpu_opps(dev, max_cpufreq);
+
 	of_property_read_u32(np, "rockchip,avs-enable", &avs);
 	of_property_read_u32(np, "rockchip,avs", &avs);
 	of_property_read_u32(np, "rockchip,avs-scale", &avs_scale);
@@ -958,7 +997,7 @@ int rockchip_init_opp_table(struct device *dev,
 		}
 		if (removed)
 			dev_info(dev, "[oga-avs]limit max to %lu MHz, removed %d OPPs\n",
-				max_ddrfreq_khz, removed);
+				max_ddrfreq_khz / 1000, removed);
 	} else if (!strncmp(dev_name(dev), "mali", 4) && max_gpufreq_khz > 0) {
 		unsigned long max_rate = max_gpufreq_khz * 1000;
 		unsigned long rate;
