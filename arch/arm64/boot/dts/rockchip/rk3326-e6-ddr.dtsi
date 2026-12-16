@@ -1,0 +1,103 @@
+/*
+ * GameMT E6 LPDDR3 timing: the PX30S DMC FSP parameters of Rockchip's
+ * px30s-dram-default-timing.dtsi (this tree has no PX30S DDR nodes, and
+ * its IGNORE_THIS is written as 0 here), the DMC FSP node and the DMC
+ * OPPs.
+ * The FSP is trained by U-Boot for 666/194/328 MHz.
+ */
+
+/ {
+    dmc_fsp: dmc-fsp {
+        compatible = "rockchip,px30s-dmc-fsp";
+        debug_print_level = <0>;
+        /* the de-skew table the bootloader reads for this is px30.dtsi's */
+        phy_de_skew_en = <1>;
+        lpddr3_params = <&lpddr3_params>;
+        ddr_timing = <&ddr_timing>;
+        status = "okay";
+    };
+
+    px30s_dmc_opp_table: px30s-dmc-opp-table {
+        compatible = "operating-points-v2";
+
+        opp-194000000 {
+            opp-hz = <0 194000000>;
+            opp-microvolt = <950000>;
+        };
+        opp-328000000 {
+            opp-hz = <0 328000000>;
+            opp-microvolt = <950000>;
+        };
+        opp-666000000 {
+            opp-hz = <0 666000000>;
+            opp-microvolt = <950000>;
+        };
+    };
+
+    lpddr3_params: lpddr3-params {
+        /* version information */
+        version = <0x101>;
+        expanded_version = <0>;
+        reserved = <0>;
+        /* freq info, freq_0 is final frequency, unit: MHz */
+        freq_0 = <666>;
+        freq_1 = <194>;
+        freq_2 = <328>;
+        freq_3 = <666>;
+        freq_4 = <0>;
+        freq_5 = <0>;
+        /* power save setting */
+        pd_idle = <13>;
+        sr_idle = <93>;
+        sr_mc_gate_idle = <0>;
+        srpd_lite_idle = <0>;
+        standby_idle = <0>;
+        pd_dis_freq = <1066>;
+        sr_dis_freq = <800>;
+        dram_dll_dis_freq = <0>;
+        phy_dll_dis_freq = <0>;
+        /* drv when odt on */
+        phy_dq_drv_odten = <33>;
+        phy_ca_drv_odten = <33>;
+        phy_clk_drv_odten = <33>;
+        dram_dq_drv_odten = <34>;
+        /* drv when odt off */
+        phy_dq_drv_odtoff = <33>;
+        phy_ca_drv_odtoff = <33>;
+        phy_clk_drv_odtoff = <33>;
+        dram_dq_drv_odtoff = <34>;
+        /* odt info */
+        dram_odt = <240>;
+        phy_odt = <121>;
+        phy_odt_puup_en = <1>;
+        phy_odt_pudn_en = <1>;
+        /* odt enable freq */
+        dram_dq_odt_en_freq = <333>;
+        phy_odt_en_freq = <333>;
+        /* slew rate when odt enable */
+        phy_dq_sr_odten = <0x0>;
+        phy_ca_sr_odten = <0x0>;
+        phy_clk_sr_odten = <0x0>;
+        /* slew rate when odt disable */
+        phy_dq_sr_odtoff = <0x0>;
+        phy_ca_sr_odtoff = <0x0>;
+        phy_clk_sr_odtoff = <0x0>;
+        /* ssmod setting*/
+        ssmod_downspread = <0>;
+        ssmod_div = <0>;
+        ssmod_spread = <0>;
+        /* 2T mode */
+        mode_2t = <0>;
+        /* speed bin */
+        speed_bin = <0>;
+        /* dram extended temperature support */
+        dram_ext_temp = <0>;
+        /* byte map */
+        byte_map = <((0x3 << 6) | (0x2 << 4) | (0x1 << 2) | (0x0 << 0))>;
+        /* dq map */
+        dq_map_cs0_dq_l = <0>;
+        dq_map_cs0_dq_h = <0>;
+        dq_map_cs1_dq_l = <0>;
+        dq_map_cs1_dq_h = <0>;
+    };
+};
