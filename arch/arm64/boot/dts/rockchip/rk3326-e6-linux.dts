@@ -805,9 +805,10 @@
 	};
 };
 
-/* EXT Header(P2) : 7(SCL:GPIO0.C2), 8(SDA:GPIO0.C3) */
+/* GPIO0_C2 is F4. Do not mux this unused header to I2C1 at boot. */
 &i2c1 {
-	status = "disabled";
+	status = "okay";
+	pinctrl-0 = <>;
 	clock-frequency = <400000>;
 };
 
