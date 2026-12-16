@@ -30,7 +30,7 @@ cp arch/arm64/boot/Image "$tmp/original"
 restore_drivers
 make -j"$jobs" Image
 dtc -@ -I dts -O dtb -o "$tmp/oc.dtbo" "$dtbs/rk3326-oc-voltage.dtso"
-for target in "$dest"/*/*.dtb; do
+for target in "$dest"/*.dtb; do
     cp "$dtbs/${target##*/}" "$target"
 done
 cp "$tmp/oc.dtbo" "$dest/dtbo/rk3326-oc-voltage.dtbo"
