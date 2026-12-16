@@ -318,6 +318,7 @@ int dwc2_core_reset(struct dwc2_hsotg *hsotg, bool skip_wait)
 	u32 greset;
 	int count = 0;
 	bool wait_for_host_mode = false;
+	ktime_t start;
 
 	dev_vdbg(hsotg->dev, "%s()\n", __func__);
 
@@ -345,16 +346,38 @@ int dwc2_core_reset(struct dwc2_hsotg *hsotg, bool skip_wait)
 	greset = dwc2_readl(hsotg->regs + GRSTCTL);
 	greset |= GRSTCTL_CSFTRST;
 	dwc2_writel(greset, hsotg->regs + GRSTCTL);
+	start = ktime_get();
 	do {
 		udelay(1);
 		greset = dwc2_readl(hsotg->regs + GRSTCTL);
-		if (++count > 50) {
-			dev_warn(hsotg->dev,
-				 "%s() HANG! Soft Reset GRSTCTL=%0x\n",
-				 __func__, greset);
-			return -EBUSY;
+		if (!(greset & GRSTCTL_CSFTRST))
+			break;
+
+		/*
+		 * The reset only completes while the PHY clock runs. With the
+		 * PHY just powered up again (dwc2 reloaded after resume) its
+		 * PLL is not locked within the first 50 us, so keep polling
+		 * up to 100 ms rather than going on with a core that is
+		 * still in reset.
+		 */
+		if (++count == 50)
+			dev_info(hsotg->dev,
+				 "%s(): soft reset not done yet, waiting\n",
+				 __func__);
+		if (count > 50) {
+			if (ktime_us_delta(ktime_get(), start) >= 100000) {
+				dev_warn(hsotg->dev,
+					 "%s() HANG! Soft Reset GRSTCTL=%0x\n",
+					 __func__, greset);
+				return -EBUSY;
+			}
+			udelay(10);
 		}
-	} while (greset & GRSTCTL_CSFTRST);
+	} while (1);
+
+	if (count > 50)
+		dev_info(hsotg->dev, "%s(): soft reset done after %lld us\n",
+			 __func__, (long long)ktime_us_delta(ktime_get(), start));
 
 	/* Wait for AHB master IDLE state */
 	count = 0;
