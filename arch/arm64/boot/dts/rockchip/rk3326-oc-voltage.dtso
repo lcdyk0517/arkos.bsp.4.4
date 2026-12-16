@@ -1,0 +1,66 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/i2c@ff180000/pmic@20/regulators/DCDC_REG1";
+		__overlay__ {
+			regulator-max-microvolt = <1400000>;
+		};
+	};
+
+	fragment@1 {
+		target-path = "/i2c@ff180000/pmic@20/regulators/DCDC_REG2";
+		__overlay__ {
+			regulator-max-microvolt = <1400000>;
+		};
+	};
+
+	fragment@2 {
+		target-path = "/gpu-opp-table";
+		__overlay__ {
+			rockchip,max-volt = <1325000>;
+
+			opp-600000000 {
+				opp-hz = /bits/ 64 <600000000>;
+				opp-microvolt = <1300000>;
+				opp-microvolt-L0 = <1300000>;
+				opp-microvolt-L1 = <1300000>;
+				opp-microvolt-L2 = <1300000>;
+				opp-microvolt-L3 = <1300000>;
+			};
+			opp-640000000 {
+				opp-hz = /bits/ 64 <640000000>;
+				opp-microvolt = <1300000>;
+				opp-microvolt-L0 = <1300000>;
+				opp-microvolt-L1 = <1300000>;
+				opp-microvolt-L2 = <1300000>;
+				opp-microvolt-L3 = <1300000>;
+			};
+		};
+	};
+
+	fragment@3 {
+		target-path = "/dmc-opp-table";
+		__overlay__ {
+			rockchip,max-volt = <1325000>;
+
+			opp-924000000 {
+				opp-hz = /bits/ 64 <924000000>;
+				opp-microvolt = <1300000>;
+				opp-microvolt-L0 = <1300000>;
+				opp-microvolt-L1 = <1300000>;
+				opp-microvolt-L2 = <1300000>;
+				opp-microvolt-L3 = <1300000>;
+			};
+			opp-1040000000 {
+				opp-hz = /bits/ 64 <1040000000>;
+				opp-microvolt = <1300000>;
+				opp-microvolt-L0 = <1300000>;
+				opp-microvolt-L1 = <1300000>;
+				opp-microvolt-L2 = <1300000>;
+				opp-microvolt-L3 = <1300000>;
+			};
+		};
+	};
+};
