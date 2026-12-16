@@ -5,6 +5,7 @@ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-dc35v-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-dc40v-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-dc45v-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-dr28s-linux.dtb
+dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-pixel2s-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-g350-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-go2-linux.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-h7-linux.dtb
