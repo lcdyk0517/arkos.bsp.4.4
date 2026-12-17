@@ -46,6 +46,7 @@
 		joypad-name = "GO-Super Gamepad";
 		joypad-product = <0x1100>;
 		joypad-revision = <0x0100>;
+		virtual-keys = <BTN_TRIGGER_HAPPY4>;
 		direct-adc;
 		status = "okay";
 		/* gpio pincontrol setup */
@@ -111,11 +112,6 @@
 			gpios = <&gpio3 RK_PC2 GPIO_ACTIVE_LOW>;
 			label = "GPIO BTN-X";
 			linux,code = <BTN_NORTH>;
-		};
-		sw11 {
-			gpios = <&gpio2 RK_PB6 GPIO_ACTIVE_LOW>;//占位用
-			label = "BTN_THUMBR";
-			linux,code = <BTN_TRIGGER_HAPPY4>;
 		};
 		sw12 {
 			gpios = <&gpio2 RK_PB5 GPIO_ACTIVE_LOW>;

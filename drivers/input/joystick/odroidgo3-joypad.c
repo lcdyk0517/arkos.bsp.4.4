@@ -2220,6 +2220,32 @@ static int joypad_rumble_setup(struct device *dev, struct joypad *joypad)
 	dev_info(dev, "rumble setup success!\n");
 	return 0;
 }
+
+/* Reserve button numbers without creating GPIOs or reporting key events. */
+static void joypad_add_virtual_keys(struct device *dev, struct input_dev *input)
+{
+	const __be32 *keys;
+	int len, i;
+
+	keys = of_get_property(dev->of_node, "virtual-keys", &len);
+	if (!keys)
+		return;
+	if (len % sizeof(*keys)) {
+		dev_warn(dev, "ignoring malformed virtual-keys property\n");
+		return;
+	}
+
+	for (i = 0; i < len / sizeof(*keys); i++) {
+		u32 code = be32_to_cpu(keys[i]);
+
+		if (code == KEY_RESERVED || code > KEY_MAX) {
+			dev_warn(dev, "ignoring invalid virtual key %u\n", code);
+			continue;
+		}
+		input_set_capability(input, EV_KEY, code);
+	}
+}
+
 static int joypad_input_setup(struct device *dev, struct joypad *joypad)
 {
 	struct input_polled_dev *poll_dev;
@@ -2353,6 +2379,8 @@ static int joypad_input_setup(struct device *dev, struct joypad *joypad)
 				input_set_capability(input, gpio->report_type, swapped);
 		}
 	}
+
+	joypad_add_virtual_keys(dev, input);
 
 	if (joypad->auto_repeat)
 		__set_bit(EV_REP, input->evbit);
